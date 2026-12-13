@@ -10,7 +10,8 @@ import util
 
 API_KEY = os.environ['GEMINI_API_KEY']
 # MODEL_NAME = "gemini-2.0-flash"
-MODEL_NAME = "gemini-2.5-pro"
+# MODEL_NAME = "gemini-2.5-pro"
+MODEL_NAME = "gemini-3.8-flash"
 
 class ChatAssistantAgent:
     
@@ -28,7 +29,7 @@ The user can ask you to save information, he can request memory retrieval (summa
 
 The request handler agent will ask clarifying questions, in case your request is missing some important context information. You try to avoid it, by formulating your requests as precise and detailed as necessary.
 path
-The request handler agent always sends messages with the role "tool".
+The request handler returns memory results to you through the request tool.
 
 The request handler agent knows the current date and time.
 
@@ -109,6 +110,11 @@ Current time: """ + time + """
                 ),
             )
         
+        self.initial_prompt += """
+Keep the final Telegram reply brief. Pass the user's full intent to the memory
+handler without adding facts. Dates are stored metadata, not scheduled reminders.
+"""
+
         self.config = {
             "system_instruction": self.initial_prompt,
             "tools": [types.Tool(function_declarations=[self.request_tool])],
@@ -193,36 +199,35 @@ Current time: """ + time + """
             return self.handle_user_input(user_input)
 
     def answer_clarification_request(self, question):
-        """
-        Answers the clarification request from the RequestHandlerAgent.
-        """
-        self.messages.append({
-            "role": "user",
-            "content": question
-        })
-        try:
-            response = self.client.models.generate_content(
-                contents=[types.Content(role="user", parts=[types.Part(text=question)])],
-                model=MODEL_NAME,
-                config=self.config
-            )
-            print("\nRESPONSE in answer_clarification_request in ChatAssistantAgent:")
-            print(response)
-            response_content = response.candidates[0].content.parts[0]
-            self.messages.append({
-                "role": "model",
-                "content": response_content
-            })
-            return response_content.text
-        except genai.errors.ServerError:
-            print('Server error occurred, retrying...\n')
-            return self.answer_clarification_request(question)
-
+        user_messages = [message['content'] for message in self.messages if   
+                         isinstance(message, dict) 
+                         and message.get('role') == 'user'
+                         and isinstance(message.get('content'), str)]
+        context = '\n'.join(user_messages)
+        response = self.client.models.generate_content(
+            model=MODEL_NAME,
+            contents=[types.Content(role='user', parts=[types.Part(
+                text=f'Original user messages:\n{context}\n\nQuestion: {question}'
+            )])],
+            config={
+                'system_instruction': (
+                    'Answer the clarification question in plain text using only '
+                    'the original user messages. Do not invent missing details '
+                    'or claim that memory actions have happened. If the answer '
+                    'is unknown, say that the user must clarify it.'
+                ),
+            },
+        )
+        candidates = response.candidates or []
+        content = candidates[0].content if candidates else None
+        text = ''.join(part.text or '' for part in (content.parts or [])) if content else ''
+        return text.strip() or 'The user must clarify this; no text answer was returned.'
 
 
 class RequestHandlerAgent:
     def __init__(self, tags, displayed_tags, date, time, chat_assistant_agent):
 
+        self._read_ids = set()
         self.tags = tags
         self.displayed_tags = displayed_tags
         self.date = date
@@ -240,7 +245,7 @@ There are also special entries, which are displayed to the user directly. You ma
 
 To execute the memory request, you use the provided tools.
 
-The tools responses always are always marked by the role "user".
+Tool results arrive as structured function responses with the role "user". When finished, call terminate with a summary.
 
 If you need to see entries, before acting on them, you use the "read" tool, which retrieves entries based on tags, date and time. It also creates system-unique IDs to each entry, so that you can reference them individually.
 
@@ -441,6 +446,15 @@ Current time: """ + time + """
                         items=types.Schema(type='string'),
                         description='List of tags to filter entries',
                     ),
+                    'additive': types.Schema(
+                        type='boolean',
+                        description='If true, require every requested tag (AND); otherwise match any requested tag (OR).',
+                    ),
+                    'exclude_tags': types.Schema(
+                        type='array',
+                        items=types.Schema(type='string'),
+                        description='Exclude entries containing any of these tags.',
+                    ),
                     'dates': types.Schema(
                         type='array',
                         items=types.Schema(type='string'),
@@ -512,7 +526,20 @@ Current time: """ + time + """
             )
         )
         
+        self.terminate_tool = types.FunctionDeclaration(
+            name='terminate',
+            description='Finish the request and return a plain-language summary.',
+            parameters=types.Schema(
+                type='OBJECT',
+                properties={
+                    'message': types.Schema(type='STRING', description='Summary of the result'),
+                },
+                required=['message'],
+            ),
+        )
+
         self.request_handler_tools = [
+            self.terminate_tool,
             self.clarify_tool,
             self.save_tool,
             self.read_tool,
@@ -521,13 +548,28 @@ Current time: """ + time + """
             self.undo_tool
         ]
         
+        self.initial_prompt += """
+Practical rules:
+- Choose short, descriptive lowercase tags and reuse existing tags when appropriate.
+- Tag actionable commitments as tasks and possibilities or suggestions as ideas.
+- Add topic tags as well as a type tag, so the same entry can belong to several categories.
+- For a save confirmation, mention the saved text and its actual tags briefly.
+- Use empty strings for unspecified save dates and times, never invent a deadline.
+- For read, an empty tag list matches all entries. Multiple tags match ANY tag by
+  default. Set additive=true to require ALL tags. exclude_tags removes entries
+  with any excluded tag. Date and time filters are applied in addition to tag filters.
+- Answer retrieval questions only from returned records, exclude unrelated records.
+- Use the terminate tool to return a concise answer, not the raw JSON or entry IDs.
+- Only report a change as successful after its tool result confirms success.
+- Dates are metadata only. This bot does not schedule or send reminders.
+"""
+
         self.config = {
             "system_instruction": self.initial_prompt,
             "tools": [types.Tool(function_declarations=self.request_handler_tools)],
             # "thinking_config": types.ThinkingConfig(include_thinking=True, thinking_budget=100)
             "tool_config": {"function_calling_config": {"mode": "any"}}
         }
-        
         
         
     # tool
@@ -537,112 +579,96 @@ Current time: """ + time + """
         """
         clarification = self.chat_assistant_agent.answer_clarification_request(f"Please clarify your request: {question}")
         return clarification
-
         
     # tool
-    def save(content, tags, date, time):
-        """
-        Saves the provided content with the specified tags, date, and time.
-        """
-        # TODO implement the saving logic
-        pass
-
+    def save(self, content, tags, date='', time=''):
+        return memory.save(content, tags, date, time)
         
     # tool
-    # TODO add ids to each entry, so each can be referenced individually
-    def read(tags, dates, time):
-        """
-        Retrieves entries based on the specified tags, dates, and times.
-        """
-        # TODO implement the reading logic
-        pass
-
+    def read(self, tags=None, dates=None, time=None, additive=False, exclude_tags=None):
+        entries = memory.read(tags, dates, time, additive, exclude_tags)
+        self._read_ids.update(entry['id'] for entry in entries)
+        return entries
         
     # tool
-    def delete(ids):
-        """
-        Deletes entries based on the specified IDs.
-        """
-        # TODO implement the deletion logic
-        pass
-
+    def delete(self, ids):
+        if not set(ids) <= self._read_ids:
+            raise ValueError('Read the requested entries before deleting them by ID.')
+        return memory.delete(ids)
     
     # tool
-    def display(tags, additive, exclude_tags=None):
-        """
-        Displays entries based on the specified tags and excludes entries with the specified tags.
-        """
-        # TODO implement the display logic
-        pass
+    def display(self, tags, additive=False, exclude_tags=None):
+        return memory.display(tags, additive, exclude_tags)
 
     # tool
-    def undo(n):
-        """
-        Undoes the last n changes performed on the memory.
-        """
-        # TODO implement the undo logic
-        pass
+    def undo(self, n=1):
+        return memory.undo(n)
         
     
     def handle_request(self, request_contents):
-        """
-        Handles the request from ChatAssistantAgent.
-        """
-        try:
-            print("REQUEST in handle_request in RequestHandlerAgent")
-            print(request_contents)
-            self.messages.append({"role": "user", "content": request_contents})
-            response = self.client.models.generate_content(
-                contents=request_contents,
-                model=MODEL_NAME,
-                config=self.config
-            )
-            print("RESPONSE in handle_request in RequestHandlerAgent")
-            print(response)
-            response_content = response.candidates[0].content
-            
-            tool_call = None
-            # sometimes tool call is already in the 1st (and only) part, but sometimes it comes in 2nd part
-            if response_content.parts[0].function_call is not None:
-                tool_call = response_content.parts[0].function_call
-            elif len(response_content.parts) > 1 and response_content.parts[1].function_call is not None:
-                tool_call = response_content.parts[1].function_call
+        """Run a bounded tool loop, preserving the full Gemini conversation."""
+        if isinstance(request_contents, str):
+            request_contents = types.Content(role='user', parts=[types.Part(text=request_contents)])
+        if not request_contents.parts or not any(part.text and part.text.strip() for part in request_contents.parts):
+            return 'Cannot process an empty memory request.'
 
-            if tool_call is None:
-                return "Unexpected behavior: did not call any tool, response: " + response_content.parts[0].text if response_content.parts else "(no message)"
-            
-            # if tool_calls correctly contains the tool call, append it to the messages
-            self.messages.append({
-                "role": "model",
-                "content": response_content.parts[0]
-            })
+        self.messages.append(request_contents)
+        for _ in range(12):
+            response = self.client.models.generate_content(contents=list(self.messages), model=MODEL_NAME, config=self.config)
+            candidates = response.candidates or []
+            content = candidates[0].content if candidates else None
+            if content is None or not content.parts:
+                return 'The model returned no response. Please try again.'
 
-            if tool_call.name == "terminate":
-                print("TERMINATED with: " + (response_content.parts[0].text if response_content.parts else "(no message)"))
-                return "Terminated with: " + (response_content.parts[0].text if response_content.parts else "(no message)")
-            elif tool_call.name == "clarify":
-                question = tool_call.args.get('question', '')
-                clarification = self.clarify(question)
-                clarification_content = types.Content(parts=[types.Part(text=clarification)], role='user')
-                return self.handle_request(clarification_content)  # Retry with clarification
-            else:
-                tool_response = self.execute_memory_action(tool_call)
-                tool_response_content = types.Content(parts=[types.Part(text=tool_response)], role='user')
-                return self.handle_request(tool_response_content)  # Retry with the tool response
+            self.messages.append(content)
+            calls = [part.function_call for part in content.parts if part.function_call]
+            if not calls:
+                text = ''.join(part.text or '' for part in content.parts).strip()
+                return text or 'The model returned no text or tool call.'
 
-        except genai.errors.ServerError:
-            return self.handle_request(request_contents)  # Retry the request in case of a server error
+            terminal_calls = [call for call in calls if call.name == 'terminate']
+            if terminal_calls:
+                if len(calls) != 1:
+                    return 'The model tried to finish and call other tools in the same step. Please retry.'
+                message = (terminal_calls[0].args or {}).get('message')
+                if isinstance(message, str) and message.strip():
+                    return message.strip()
+                return 'The memory handler finished without a summary.'
+
+            results = []
+            for call in calls:
+                args = call.args or {}
+                if call.name == 'clarify':
+                    question = args.get('question', '')
+                    result = self.clarify(question) if question else 'No clarification question was supplied.'
+                elif call.name in {'save', 'read', 'delete', 'display', 'undo'}:
+                    result = self.execute_memory_action(call)
+                else:
+                    result = f'Unknown tool: {call.name}'
+                if result is None:
+                    result = 'The tool returned no result; success is not confirmed.'
+                results.append(types.Part(function_response=types.FunctionResponse( name=call.name, id=call.id, response={'result': result})))
+            self.messages.append(types.Content(role='user', parts=results))
+
+        return 'Stopped after 12 model steps. The request may be incomplete.'
 
     # is called from handle_request, when a memory action is detected in the response of the RequestHandlerAgent
     def execute_memory_action(self, tool_call):
-        
-        print("\nREQUESTED ACTION is", tool_call)
-
-        # return_value = "Entry \"milk\" saved successfully with tag \"groceries\""  # should return the tool response(s)
-        return_value = """[{content: "Buy milk", tags: ["buy", "groceries"], dates: [27.06.2025], times: [], id: "1"},{content: "Bread", tags: ["buy", "groceries"], dates: [], times: [], id: "2"}]"""
-
-        print("RETURN_VALUE in execute_memory_action in RequestHandlerAgent:", return_value)
-        return return_value
+        """Dispatch the model's action to the JSON-backed memory store."""
+        actions = {
+            'save': self.save,
+            'read': self.read,
+            'delete': self.delete,
+            'display': self.display,
+            'undo': self.undo,
+        }
+        action = actions.get(tool_call.name)
+        if action is None:
+            return {'status': 'error', 'message': f'Unknown memory action: {tool_call.name}'}
+        try:
+            return action(**dict(tool_call.args or {}))
+        except (TypeError, ValueError, OSError) as exc:
+            return {'status': 'error', 'message': str(exc)}
 
 
 # TODO try without the archivist first

@@ -3,3 +3,5 @@ venv/
 __pycache__/
 memory_log.json
 token.txt
+.venv/
+.demo-backups/

@@ -1,14 +1,88 @@
 [
-    {
-        "content": "This is a test entry",
-        "tags": ["test"],
-        "dates": [],
-        "times": []
-    },
-    {
-        "content": "This is another test entry",
-        "tags": ["test", "other"],
-        "dates": ["25.06.2025"],
-        "times": []
-    }
+  {
+    "id": "demo-001",
+    "content": "Pick up the parcel from the post office.",
+    "tags": [
+      "tasks",
+      "errands",
+      "parcels"
+    ],
+    "dates": [],
+    "times": []
+  },
+  {
+    "id": "demo-002",
+    "content": "Take the empty bottles to the recycling point.",
+    "tags": [
+      "tasks",
+      "errands",
+      "recycling"
+    ],
+    "dates": [],
+    "times": []
+  },
+  {
+    "id": "demo-003",
+    "content": "Meal idea: try a new pancake recipe for breakfast.",
+    "tags": [
+      "ideas",
+      "meals",
+      "breakfast"
+    ],
+    "dates": [],
+    "times": []
+  },
+  {
+    "id": "demo-004",
+    "content": "Buy coffee and milk for breakfast.",
+    "tags": [
+      "groceries",
+      "breakfast"
+    ],
+    "dates": [],
+    "times": []
+  },
+  {
+    "id": "demo-005",
+    "content": "Buy tomatoes and pasta for dinner.",
+    "tags": [
+      "groceries",
+      "dinner"
+    ],
+    "dates": [],
+    "times": []
+  },
+  {
+    "id": "demo-006",
+    "content": "Meal idea: make homemade pizza for dinner.",
+    "tags": [
+      "ideas",
+      "meals",
+      "dinner"
+    ],
+    "dates": [],
+    "times": []
+  },
+  {
+    "id": "2b534ed1-16d0-4bd5-abec-b2a5c3d852de",
+    "content": "Return the library books",
+    "tags": [
+      "errands",
+      "tasks",
+      "library"
+    ],
+    "dates": [],
+    "times": []
+  },
+  {
+    "id": "f6610d01-fe14-451e-b34f-e4bd75b4ec63",
+    "content": "spaghetti bolognese for dinner",
+    "tags": [
+      "ideas",
+      "meals",
+      "dinner"
+    ],
+    "dates": [],
+    "times": []
+  }
 ]

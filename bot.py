@@ -1,4 +1,6 @@
-TOKEN = "7755827804:AAED1PPZCTpScgMPg-ebXxn_BLZn7Bd_Xk8"
+
+import os
+TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 
 import util
 import logging
