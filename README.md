@@ -8,9 +8,9 @@ in JSON, so notes remain available after restarting the bot.
 
 Saving tasks and meal ideas, assigning tags, and retrieving relevant notes:
 
-![Saving, categorizing and retrieving notes](demo.png)
-
 The demo starts with six preloaded sample notes.
+
+<img src="demo.png" alt="Saving, categorizing and retrieving notes" width="350">
 
 ## Setup
 
